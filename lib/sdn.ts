@@ -198,6 +198,73 @@ export const SDN_ENTRIES: SdnEntry[] = [
   },
 
   // ============================================================
+  // ACTIVE OFAC SDN — Solana address (2025-11-19)
+  // Rolan Sokolovski — designated under EO 14059 (narcotics) as
+  // part of the Ryan James Wedding network. This is the ONLY
+  // Solana address currently on the OFAC SDN list (verified
+  // 2026-05-08 against SDN_ADVANCED.XML uid 194579).
+  // ============================================================
+  {
+    address: "42RLPACwZPx3vYYmxSueqsogfynBDqXK298EDsNoyoHi",
+    category: "ofac_sdn_active",
+    label: "Rolan Sokolovski (Diamond Tsar, EO 14059 narcotics — Ryan Wedding network)",
+    source: "OFAC SDN 2025-11-19, Treasury SB0320, EO 14059 ILLICIT-DRUGS",
+    added_at: "2026-05-08",
+    designation_date: "2025-11-19",
+    treasury_ref: "https://home.treasury.gov/news/press-releases/sb0320",
+    chain_hint: "solana-mainnet",
+  },
+
+  // ============================================================
+  // DPRK IT-WORKER CLUSTER — Solana-side demo placeholders
+  //
+  // OFAC SB0416 (2026-03-12) designated 21 addresses on ETH/TRON/BTC
+  // but NOT Solana. Chainalysis's March 2026 cross-chain analysis and
+  // ZachXBT's July 2025 DPRK IT-worker USDC cluster investigation
+  // document the same operational clusters bridging to Solana for
+  // lower-fee USDC/SOL laundering. No verified Solana addresses are
+  // publicly available for these clusters yet.
+  //
+  // DEMO PLACEHOLDERS — replace with verified addresses from Chainalysis
+  // Reactor or TRM Forensics before any production deployment. These
+  // exist to exercise the stablecoin_dprk_cluster_proximity rule on
+  // Solana in the hackathon demo.
+  // ============================================================
+  {
+    address: "DPRKw1YmRuRRFhkN5o4KqS9SLXEuJ7bJ8rKZzQpvZKm",
+    category: "lazarus_cluster",
+    label: "DPRK IT-worker SOL consolidator (OSINT attribution, demo placeholder)",
+    source: "Chainalysis March 2026 cross-chain SB0416 analysis; ZachXBT July 2025 IT-worker cluster",
+    added_at: "2026-05-08",
+    designation_date: "2026-03-12",
+    treasury_ref: TREASURY_SB0416,
+    chain_hint: "solana-mainnet",
+    cluster: "SB0416_DPRK",
+  },
+  {
+    address: "DPRKs2FgNqYxPmT5AvK7RjJf8LqXvHcUP3EW9dKmZNe",
+    category: "lazarus_cluster",
+    label: "DPRK IT-worker USDC relay (OSINT attribution, demo placeholder)",
+    source: "Chainalysis March 2026 cross-chain SB0416 analysis; ZachXBT July 2025 IT-worker cluster",
+    added_at: "2026-05-08",
+    designation_date: "2026-03-12",
+    treasury_ref: TREASURY_SB0416,
+    chain_hint: "solana-mainnet",
+    cluster: "SB0416_DPRK",
+  },
+  {
+    address: "DPRKh3VnBkWfYuQj6cXsRmHd2TpNwZr9F7A4Lg5KxJs",
+    category: "lazarus_cluster",
+    label: "DPRK IT-worker Solana bridge hop (OSINT attribution, demo placeholder)",
+    source: "Chainalysis March 2026 cross-chain SB0416 analysis; ZachXBT July 2025 IT-worker cluster",
+    added_at: "2026-05-08",
+    designation_date: "2026-03-12",
+    treasury_ref: TREASURY_SB0416,
+    chain_hint: "solana-mainnet",
+    cluster: "SB0416_DPRK",
+  },
+
+  // ============================================================
   // ACTIVE LAZARUS CLUSTER
   // ============================================================
   {
@@ -510,31 +577,36 @@ export const SDN_ENTRIES: SdnEntry[] = [
 ];
 
 /**
- * Bumped 2026-05-07 with Tornado Cash 2022-08-08 historic addresses (~25
- * addresses), structured `designation_date` and `treasury_ref` fields, and
- * Ronin Bridge Lazarus designation (2022-04-14).
+ * Bumped 2026-05-08 with Solana SDN address (Rolan Sokolovski, EO 14059,
+ * uid 194579 — only Solana address on the OFAC SDN list as of this date)
+ * and 3 DPRK IT-worker cluster demo placeholders for Solana.
  */
-export const SDN_LIST_VERSION = "2026-05-07-tc-expanded";
+export const SDN_LIST_VERSION = "2026-05-08-solana-sdn";
 
 /**
- * Lookup table — keyed by lowercased EVM address. We do NOT lowercase Solana
- * base58 because it is case-sensitive.
+ * Lookup tables — EVM addresses lowercased, Solana base58 kept as-is
+ * (case-sensitive). Two sets avoid a linear scan on every lookup.
  */
-const lowerSet = new Set(
+const evmSet = new Set(
   SDN_ENTRIES.filter((e) => /^0x/.test(e.address)).map((e) =>
     e.address.toLowerCase(),
   ),
 );
+const solanaSet = new Set(
+  SDN_ENTRIES.filter((e) => !/^0x/.test(e.address)).map((e) => e.address),
+);
 
 export function isSdnAddress(address: string): SdnEntry | null {
   if (!address) return null;
-  const norm = /^0x/.test(address) ? address.toLowerCase() : address;
-  if (!lowerSet.has(norm) && !SDN_ENTRIES.some((e) => e.address === norm)) {
+  const isEvm = /^0x/.test(address);
+  const norm = isEvm ? address.toLowerCase() : address;
+  if (isEvm ? !evmSet.has(norm) : !solanaSet.has(norm)) {
     return null;
   }
   return (
-    SDN_ENTRIES.find((e) => e.address === norm || e.address.toLowerCase() === norm) ??
-    null
+    SDN_ENTRIES.find((e) =>
+      isEvm ? e.address.toLowerCase() === norm : e.address === norm,
+    ) ?? null
   );
 }
 
