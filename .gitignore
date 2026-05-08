@@ -40,3 +40,7 @@ next-env.d.ts
 # data
 /data/sdn/*.csv
 /data/snapshots
+
+# AI agents files
+CLAUDE.md 
+AGENTS.md 
