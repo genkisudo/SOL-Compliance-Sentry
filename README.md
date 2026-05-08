@@ -1,6 +1,7 @@
 # Sentry402
 
 [![Powered by GoldRush](https://img.shields.io/badge/powered%20by-GoldRush-d4a017?style=flat-square)](https://goldrush.dev)
+[![Solana via Helius](https://img.shields.io/badge/Solana-Helius-9945FF?style=flat-square)](https://helius.dev)
 [![x402 Protocol](https://img.shields.io/badge/x402-Base%20Sepolia-0052FF?style=flat-square)](https://x402.org)
 [![Built for compliance](https://img.shields.io/badge/built%20for-compliance-3a4658?style=flat-square)](#why-this-exists)
 
@@ -43,21 +44,32 @@ The deliberate constraint: **no LLM-generated facts in the dossier.** The determ
 ## Stack
 
 - Next.js 15 + TypeScript + Tailwind
-- `@covalenthq/client-sdk` for GoldRush Foundational API
+- `@covalenthq/client-sdk` for GoldRush Foundational API (EVM chains)
+- Helius Enhanced Transactions API + RPC (`lib/helius.ts`) for Solana decoded tx history, counterparty sweep, and wallet age
 - GoldRush Streaming API for real-time drainer detection (Telegram bot)
 - Hand-rolled x402 payment gate for `/api/risk/paid` (matches the protocol spec; we tried `x402-next` first but hit Next 15 ESM resolution issues)
 - Local OFAC SDN feed (refreshed daily from Treasury)
 
-## GoldRush endpoints used
+## Data sources and endpoints
+
+### GoldRush (EVM chains)
 
 | Use case | Endpoint |
 |---|---|
-| Token balances | `BalanceService.getTokenBalancesForWalletAddress` |
+| Token balances (all chains incl. Solana) | `BalanceService.getTokenBalancesForWalletAddress` |
 | Approvals + USD value-at-risk | `SecurityService.getApprovals` |
 | Earliest tx (true wallet age) | `TransactionService.getEarliestTransactionsForAddress` |
 | Recent transaction history | `TransactionService.getAllTransactionsForAddressByPage` |
+| Deep counterparty sweep (up to 500 tx) | `TransactionService.getAllTransactionsForAddress` (paginated) |
+| ERC-20 transfer counterparty sweep | `BalanceService.getErc20TransfersForWalletAddress` |
 | Live drainer detection (planned) | Streaming API (token-transfer + approval log subscription) |
-| Solana watchlist (planned) | Streaming: `New DEX Pairs Stream`, `OHLCV Tokens Stream` |
+
+### Helius (Solana)
+
+| Use case | Endpoint |
+|---|---|
+| Decoded tx history + counterparty sweep | Enhanced Transactions API: `GET /v0/addresses/{wallet}/transactions` |
+| Earliest tx (wallet age for `fresh_wallet` rule) | RPC: `getSignaturesForAddress` (paginated, up to 3,000 sigs) |
 
 ## Two endpoints, two price tiers
 
@@ -94,9 +106,24 @@ Every signal is citation-bound to its source: Tether/Circle/Paxos transparency r
 
 The dossier metadata pins `stablecoin_registry_version` and `issuer_frozen_list_version` alongside the rule pack version and OFAC SDN list version. Re-running the same wallet against the same versions returns a deterministic dossier — FCA 2024 reproducibility extended to stablecoin compliance.
 
-## Solana coverage — honest scope
+## Solana coverage
 
-GoldRush Foundational API exposes one Solana endpoint at this time: token balances. Sentry402 handles Solana wallets by running just that endpoint plus the active-OFAC direct-match check, and the dossier itself carries a `coverage_advisory` signal so a compliance reviewer sees at a glance which surfaces were sampled. Full SPL approval inventory, decoded transaction history, and counterparty-graph tracing on Solana require a Helius DAS API supplement — on the roadmap, out of MVP scope. We don't pretend otherwise. EVM chains (Ethereum, Base, Polygon, BNB, Arbitrum, Optimism) have full coverage today.
+Solana dossiers now use two data sources in combination:
+
+- **GoldRush** — token balances (SPL assets, USD valuation)
+- **Helius Enhanced Transactions API** — decoded transaction history, counterparty sweep (native SOL + SPL token transfers resolved to owner wallets), wallet age
+
+**Rules active on Solana:** `ofac_direct_match`, `fresh_wallet`, `high_velocity`, `sanctions_adjacency_hop1`, `stablecoin_dprk_cluster_proximity`, `stablecoin_issuer_frozen_match`, stablecoin balance rules
+
+**Known gaps** (documented in every Solana dossier's `coverage_advisory` signal):
+- No SPL token approval inventory — Solana has no ERC-20 approval analogue, so `approval_value_at_risk`, `unlimited_approval`, and `drainer_pattern` don't apply
+- No 2-hop counterparty walk — requires a USD price oracle to evaluate material-flow thresholds
+- No stablecoin velocity rule — SPL mint addresses aren't present as `from`/`to` counterparties in the tx shape; would need a separate SPL event stream
+- `value_usd` fields in the dossier are zero for Solana — no price oracle
+
+EVM chains (Ethereum, Base, Polygon, BNB, Arbitrum, Optimism) have full coverage.
+
+**Requires `HELIUS_API_KEY`** — free tier (100k req/month) at [dev.helius.xyz](https://dev.helius.xyz). Without it, Solana dossiers fall back gracefully to balance-only mode (token balances + OFAC direct match only).
 
 ## The watchdog agent
 
@@ -137,13 +164,17 @@ Every dossier carries:
 - `generation_id` (ULID)
 - `generated_at` (ISO 8601 UTC)
 
+Solana dossiers additionally record the Helius API version in each Evidence record (`goldrush_api_version: "helius-v0"`), maintaining the same citation-bound reproducibility guarantee.
+
 Re-running the same wallet against the same versions returns the same dossier.
 
 ## Local setup
 
 ```bash
 cp .env.example .env.local
-# fill in GOLDRUSH_API_KEY (Vibe Coding plan, $10/mo at goldrush.dev)
+# Required: GOLDRUSH_API_KEY — Vibe Coding plan, $10/mo at goldrush.dev
+# For Solana: HELIUS_API_KEY — free tier (100k req/month) at dev.helius.xyz
+#   Without it, Solana dossiers fall back to balance-only mode
 npm install
 npm run dev
 ```
