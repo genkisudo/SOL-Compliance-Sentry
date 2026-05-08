@@ -38,6 +38,10 @@ import {
   GOLDRUSH_SDK_VERSION,
 } from "./goldrush";
 import {
+  getHeliusEarliestTx,
+  getHeliusSolanaData,
+} from "./helius";
+import {
   isActiveSanctions,
   isHistoricConcern,
   isSdnAddress,
@@ -188,13 +192,17 @@ export async function buildDossier(
     }
   }
 
+  // Solana: fetch tx history + counterparty set from a single Helius call,
+  // then split the result. EVM: parallel GoldRush calls as before.
+  const heliusDataRes = isSolana ? await safe(() => getHeliusSolanaData(wallet)) : null;
+
   const [balancesRes, approvalsRes, txsRes, earliestRes, deepCpRes, ...erc20CpResults] =
     await Promise.all([
       safe(() => getTokenBalances(chain, wallet)),
       isSolana ? Promise.resolve(null) : safe(() => getApprovals(chain, wallet)),
-      isSolana ? Promise.resolve(null) : safe(() => getRecentTransactions(chain, wallet)),
-      isSolana ? Promise.resolve(null) : safe(() => getEarliestTransactionDate(chain, wallet)),
-      isSolana ? Promise.resolve(null) : safe(() => getDeepCounterpartySet(chain, wallet, 5)),
+      isSolana ? Promise.resolve(heliusDataRes?.txHistory ?? null) : safe(() => getRecentTransactions(chain, wallet)),
+      isSolana ? safe(() => getHeliusEarliestTx(wallet)) : safe(() => getEarliestTransactionDate(chain, wallet)),
+      isSolana ? Promise.resolve(heliusDataRes?.counterpartySet ?? null) : safe(() => getDeepCounterpartySet(chain, wallet, 5)),
       ...stablecoinSweepContracts.map((contract) =>
         safe(() => getErc20TransferCounterparties(chain, wallet, contract, 3)),
       ),
@@ -663,14 +671,30 @@ export async function buildDossier(
       id: newSignalId(),
       type: "coverage_advisory",
       severity: "info",
-      title: "Solana coverage advisory — limited Foundational API data",
-      rationale: `GoldRush Foundational API exposes one Solana endpoint at this time (token balances). Full SPL approval inventory, decoded transaction history, and counterparty graph tracing on Solana require a Helius DAS API supplement, which is on the Sentry402 roadmap. Treat this dossier as a balance snapshot + active-OFAC direct-match check, not a full risk assessment. EVM chains (Ethereum, Base, Polygon, BNB, Arbitrum, Optimism) have full coverage.`,
+      title: "Solana coverage advisory — partial coverage via Helius",
+      rationale: `Solana dossier uses GoldRush for token balances and Helius Enhanced Transactions API for transaction history, counterparty sweep, and wallet age. Rules active: fresh_wallet, high_velocity, sanctions_adjacency_hop1, stablecoin_dprk_cluster_proximity, stablecoin_issuer_frozen_match. Not covered: SPL token approval inventory (no Solana analogue to ERC-20 approvals), 2-hop counterparty walk (no USD price oracle — material-flow threshold is not evaluable), stablecoin velocity rule (SPL mint addresses differ from EVM contract addresses). Note: transaction value_usd fields are zero for Solana — no USD price oracle is available; counterparty aggregate USD totals should be disregarded. EVM chains (Ethereum, Base, Polygon, BNB, Arbitrum, Optimism) retain full coverage.`,
       evidence_ids: balancesRes ? [balancesRes.evidence.id] : [],
-      score_contribution: 0, // advisory only — does not move the score
+      score_contribution: 0,
       metadata: {
-        coverage: "limited",
-        endpoints_called: balancesRes ? ["BalanceService.getTokenBalancesForWalletAddress"] : [],
-        roadmap: "Helius DAS API supplement for SPL approvals, decoded txs, full counterparty trace",
+        coverage: "partial",
+        data_sources: ["GoldRush (token balances)", "Helius Enhanced Transactions API"],
+        endpoints_called: [
+          "BalanceService.getTokenBalancesForWalletAddress",
+          "helius:EnhancedTransactionsAPI.getAddressTransactions",
+          "helius:RPC.getSignaturesForAddress",
+        ],
+        rules_active: [
+          "fresh_wallet", "high_velocity", "sanctions_adjacency_hop1",
+          "stablecoin_dprk_cluster_proximity", "stablecoin_issuer_frozen_match",
+          "ofac_direct_match",
+        ],
+        rules_skipped: [
+          "approval_value_at_risk (no SPL approvals)",
+          "unlimited_approval (no SPL approvals)",
+          "drainer_pattern (no SPL approvals)",
+          "sanctions_indirect_exposure (2-hop skipped — no USD oracle)",
+          "stablecoin_velocity_typology (SPL mints ≠ EVM contract counterparties)",
+        ],
       },
     });
   }
