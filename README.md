@@ -108,22 +108,24 @@ The dossier metadata pins `stablecoin_registry_version` and `issuer_frozen_list_
 
 ## Solana coverage
 
-Solana dossiers now use two data sources in combination:
+Solana dossiers use two data sources in combination:
 
 - **GoldRush** — token balances (SPL assets, USD valuation)
-- **Helius Enhanced Transactions API** — decoded transaction history, counterparty sweep (native SOL + SPL token transfers resolved to owner wallets), wallet age
+- **Helius Enhanced Transactions API** (`lib/helius.ts`) — decoded transaction history, counterparty sweep (native SOL + SPL token transfers resolved to owner wallets via ATAs), wallet age
 
-**Rules active on Solana:** `ofac_direct_match`, `fresh_wallet`, `high_velocity`, `sanctions_adjacency_hop1`, `stablecoin_dprk_cluster_proximity`, `stablecoin_issuer_frozen_match`, stablecoin balance rules
+**Rules active on Solana:** `ofac_direct_match`, `fresh_wallet`, `high_velocity`, `sanctions_adjacency_hop1`, `stablecoin_dprk_cluster_proximity`, `stablecoin_issuer_frozen_match`
 
 **Known gaps** (documented in every Solana dossier's `coverage_advisory` signal):
 - No SPL token approval inventory — Solana has no ERC-20 approval analogue, so `approval_value_at_risk`, `unlimited_approval`, and `drainer_pattern` don't apply
 - No 2-hop counterparty walk — requires a USD price oracle to evaluate material-flow thresholds
-- No stablecoin velocity rule — SPL mint addresses aren't present as `from`/`to` counterparties in the tx shape; would need a separate SPL event stream
+- No stablecoin velocity rule — SPL mint addresses aren't present as `from`/`to` counterparties in the tx shape
 - `value_usd` fields in the dossier are zero for Solana — no price oracle
 
 EVM chains (Ethereum, Base, Polygon, BNB, Arbitrum, Optimism) have full coverage.
 
-**Requires `HELIUS_API_KEY`** — free tier (100k req/month) at [dev.helius.xyz](https://dev.helius.xyz). Without it, Solana dossiers fall back gracefully to balance-only mode (token balances + OFAC direct match only).
+**Requires `HELIUS_API_KEY`** — free tier (100k req/month) at [dev.helius.xyz](https://dev.helius.xyz). Without it, Solana dossiers fall back to balance-only mode.
+
+**Solana SDN entries:** 1 real OFAC address (Rolan Sokolovski, EO 14059 narcotics, 2025-11-19) + 3 DPRK Lazarus cluster demo placeholders (OSINT attribution, marked for replacement with verified addresses). The cluster entries carry `cluster: "SB0416_DPRK"` and trigger `stablecoin_dprk_cluster_proximity`.
 
 ## The watchdog agent
 
@@ -139,6 +141,30 @@ npm run agent:watch -- 0xcB74... 0x9Be5... 0x76EA...
 # With Telegram (set TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID in .env.local)
 TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=… npm run agent -- 0xcB74…
 ```
+
+## Agent SDK (`solana/agent-sdk.ts`)
+
+`solana/agent-sdk.ts` is a zero-dependency, callback-based SDK for embedding compliance checks into AI agents (ElizaOS, Olas, or custom agents). The caller supplies an EVM signer via `signPayment`; the SDK handles the x402 round-trip internally.
+
+```typescript
+import { Sentry402Client } from "./solana/agent-sdk";
+
+const client = new Sentry402Client({
+  baseUrl: "https://sentry402.vercel.app",
+  signPayment: async (requirements) => {
+    return myWallet.signX402Payment(requirements); // caller supplies EVM signer
+  },
+});
+
+// Pre-transfer compliance check
+const { allow, dossier } = await client.preTransferCheck("solana-mainnet", destination);
+if (!allow) {
+  console.log("Transfer blocked:", dossier.headline);
+  // Embed dossier in agent reasoning trace for auditability
+}
+```
+
+No credentials in the SDK. Payment is on Base Sepolia testnet. Settlement is EVM-only; compliance checks run on any chain including Solana. The SDK mirrors types from `lib/types.ts` so dossiers are consistent between the dashboard API and agent integrations.
 
 ## Coverage matrix
 
@@ -183,7 +209,7 @@ Then open <http://localhost:3000>.
 
 ## Status
 
-In active development for the May 2026 GoldRush hackathon. Submission deadline 2026-05-12.
+Post-hackathon active development. Live at [sentry402.vercel.app](https://sentry402.vercel.app).
 
 ## Future plans
 
